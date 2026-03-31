@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>消消乐小游戏</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            padding: 20px;
+        }
+
+        .game-container {
+            background: white;
+            border-radius: 16px;
+            padding: 24px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.3);
+            text-align: center;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 16px;
+            font-size: 28px;
+        }
+
+        .score {
+            font-size: 20px;
+            color: #666;
+            margin-bottom: 20px;
+        }
+
+        #game-board {
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            gap: 4px;
+            background: #eee;
+            padding: 4px;
+            border-radius: 8px;
+            margin: 0 auto 20px;
+        }
+
+        .tile {
+            width: 60px;
+            height: 60px;
+            background: white;
+            border-radius: 8px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s ease;
+            overflow: hidden;
+        }
+
+        .tile:hover {
+            transform: scale(1.05);
+            box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+        }
+
+        .tile.selected {
+            transform: scale(1.1);
+            box-shadow: 0 0 0 3px #ff6b6b;
+        }
+
+        .tile img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .tile.matching {
+            animation: pop 0.3s ease-out;
+        }
+
+        @keyframes pop {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.2); opacity: 0.8; }
+            100% { transform: scale(0); opacity: 0; }
+        }
+
+        .controls {
+            display: flex;
+            gap: 12px;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+
+        button {
+            padding: 12px 24px;
+            font-size: 16px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        #new-game {
+            background: #667eea;
+            color: white;
+        }
+
+        #new-game:hover {
+            background: #5568d3;
+            transform: translateY(-2px);
+        }
+
+        #undo {
+            background: #f0f0f0;
+            color: #333;
+        }
+
+        #undo:hover {
+            background: #e0e0e0;
+        }
+
+        /* 响应式适配手机 */
+        @media (max-width: 600px) {
+            .tile {
+                width: 40px;
+                height: 40px;
+            }
+            h1 {
+                font-size: 22px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <h1>🎮 消消乐小游戏</h1>
+        <div class="score">得分: <span id="score">0</span></div>
+        <div id="game-board"></div>
+        <div class="controls">
+            <button id="new-game">重新开始</button>
+            <button id="undo">撤销上一步</button>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 消消乐游戏配置 - 你可以在这里修改设置
+        // ==========================================
+        const CONFIG = {
+            rows: 8,           // 游戏行数
+            cols: 8,           // 游戏列数
+            minMatch: 3,       // 最少几个相同才能消除
+            tileCount: 5       // 不同种类的图标数量（请和你放的图片数量一致）
+        };
+
+        // ==========================================
+        // 图片路径配置
+        // 请将你的产品图片命名为 1.jpg, 2.jpg, 3.jpg ... 放到 images 文件夹下
+        // 程序会自动加载
+        // ==========================================
+        function getImagePath(type) {
+            return `images/${type}.jpg`;
+        }
+
+        // ==========================================
+        // 游戏全局变量
+        // ==========================================
+        let board = [];
+        let score = 0;
+        let selectedTile = null;
+        let isAnimating = false;
+        let lastBoard = null; // 用于撤销
+
+        const gameBoard = document.getElementById('game-board');
+        const scoreDisplay = document.getElementById('score');
+        const newGameBtn = document.getElementById('new-game');
+        const undoBtn = document.getElementById('undo');
+
+        // ==========================================
+        // 初始化游戏
+        // ==========================================
+        function initGame() {
+            score = 0;
+            updateScore();
+            createBoard();
+            renderBoard();
+            saveState();
+        }
+
+        // ==========================================
+        // 创建游戏棋盘
+        // ==========================================
+        function createBoard() {
+            board = [];
+            for (let row = 0; row < CONFIG.rows; row++) {
+                board[row] = [];
+                for (let col = 0; col < CONFIG.cols; col++) {
+                    // 确保初始没有可消除的组合
+                    let type;
+                    do {
+                        type = Math.floor(Math.random() * CONFIG.tileCount) + 1;
+                    } while (hasMatchAt(row, col, type));
+                    board[row][col] = type;
+                }
+            }
+        }
+
+        // ==========================================
+        // 检查某个位置是否会产生匹配
+        // ==========================================
+        function hasMatchAt(row, col, type) {
+            // 检查横向
+            let count = 0;
+            for (let c = col - 1; c >= 0 && board[row][c] === type; c--) count++;
+            for (let c = col + 1; c < CONFIG.cols && board[row] && board[row][c] === type; c++) count++;
+            if (count + 1 >= CONFIG.minMatch) return true;
+
+            // 检查纵向
+            count = 0;
+            for (let r = row - 1; r >= 0 && board[r][col] === type; r--) count++;
+            for (let r = row + 1; r < CONFIG.rows && board[r] && board[r][col] === type; r++) count++;
+            if (count + 1 >= CONFIG.minMatch) return true;
+
+            return false;
+        }
+
+        // ==========================================
+        // 渲染棋盘
+        // ==========================================
+        function renderBoard() {
+            gameBoard.innerHTML = '';
+            gameBoard.style.gridTemplateColumns = `repeat(${CONFIG.cols}, 1fr)`;
+
+            for (let row = 0; row < CONFIG.rows; row++) {
+                for (let col = 0; col < CONFIG.cols; col++) {
+                    const tile = document.createElement('div');
+                    tile.className = 'tile';
+                    if (selectedTile && selectedTile.row === row && selectedTile.col === col) {
+                        tile.classList.add('selected');
+                    }
+
+                    const type = board[row][col];
+                    if (type) {
+                        const img = document.createElement('img');
+                        img.src = getImagePath(type);
+                        img.alt = type;
+                        img.onerror = function() {
+                            // 如果图片加载失败，显示彩色方块作为占位
+                            this.style.display = 'none';
+                            tile.style.background = getDefaultColor(type);
+                        };
+                        tile.appendChild(img);
+                    }
+
+                    tile.addEventListener('click', () => handleTileClick(row, col));
+                    gameBoard.appendChild(tile);
+                }
+            }
+        }
+
+        // ==========================================
+        // 默认颜色（图片加载失败时显示）
+        // ==========================================
+        function getDefaultColor(type) {
+            const colors = [
+                '#ff6b6b', '#4ecdc4', '#45b7d1', '#96ceb4',
+                '#ffeaa7', '#dfe6e9', '#fd79a8', '#a29bfe'
+            ];
+            return colors[(type - 1) % colors.length];
+        }
+
+        // ==========================================
+        // 处理点击格子
+        // ==========================================
+        function handleTileClick(row, col) {
+            if (isAnimating) return;
+
+            if (!selectedTile) {
+                // 第一次选择
+                selectedTile = { row, col };
+                renderBoard();
+                return;
+            }
+
+            // 检查是否相邻
+            if (isAdjacent(selectedTile.row, selectedTile.col, row, col)) {
+                // 交换两个格子
+                swapTiles(selectedTile.row, selectedTile.col, row, col);
+
+                // 检查是否有匹配
+                const matches = findAllMatches();
+                if (matches.length > 0) {
+                    // 有效移动，执行消除
+                    saveState();
+                    processMatches(matches);
+                } else {
+                    // 没有匹配，交换回去
+                    swapTiles(selectedTile.row, selectedTile.col, row, col);
+                }
+            }
+
+            // 清除选择
+            selectedTile = null;
+            renderBoard();
+        }
+
+        // ==========================================
+        // 检查两个格子是否相邻
+        // ==========================================
+        function isAdjacent(r1, c1, r2, c2) {
+            const dr = Math.abs(r1 - r2);
+            const dc = Math.abs(c1 - c2);
+            return (dr === 1 && dc === 0) || (dr === 0 && dc === 1);
+        }
+
+        // ==========================================
+        // 交换两个格子
+        // ==========================================
+        function swapTiles(r1, c1, r2, c2) {
+            const temp = board[r1][c1];
+            board[r1][c1] = board[r2][c2];
+            board[r2][c2] = temp;
+        }
+
+        // ==========================================
+        // 查找所有匹配
+        // ==========================================
+        function findAllMatches() {
+            const matches = [];
+
+            // 横向查找
+            for (let row = 0; row < CONFIG.rows; row++) {
+                let count = 1;
+                let currentType = null;
+                let startCol = 0;
+
+                for (let col = 0; col < CONFIG.cols; col++) {
+                    if (board[row][col] === currentType && currentType !== null) {
+                        count++;
+                    } else {
+                        if (count >= CONFIG.minMatch) {
+                            for (let c = startCol; c < startCol + count; c++) {
+                                matches.push({ row, col: c });
+                            }
+                        }
+                        currentType = board[row][col];
+                        count = 1;
+                        startCol = col;
+                    }
+                }
+
+                if (count >= CONFIG.minMatch) {
+                    for (let c = startCol; c < startCol + count; c++) {
+                        matches.push({ row, col: c });
+                    }
+                }
+            }
+
+            // 纵向查找
+            for (let col = 0; col < CONFIG.cols; col++) {
+                let count = 1;
+                let currentType = null;
+                let startRow = 0;
+
+                for (let row = 0; row < CONFIG.rows; row++) {
+                    if (board[row][col] === currentType && currentType !== null) {
+                        count++;
+                    } else {
+                        if (count >= CONFIG.minMatch) {
+                            for (let r = startRow; r < startRow + count; r++) {
+                                if (!matches.find(m => m.row === r && m.col === col)) {
+                                    matches.push({ row: r, col: col });
+                                }
+                            }
+                        }
+                        currentType = board[row][col];
+                        count = 1;
+                        startRow = row;
+                    }
+                }
+
+                if (count >= CONFIG.minMatch) {
+                    for (let r = startRow; r < startRow + count; r++) {
+                        if (!matches.find(m => m.row === r && m.col === col)) {
+                            matches.push({ row: r, col: col });
+                        }
+                    }
+                }
+            }
+
+            return matches;
+        }
+
+        // ==========================================
+        // 处理消除动画和逻辑
+        // ==========================================
+        async function processMatches(matches) {
+            isAnimating = true;
+
+            // 给匹配的格子加上动画类
+            matches.forEach(({ row, col }) => {
+                const index = row * CONFIG.cols + col;
+                const tile = gameBoard.children[index];
+                tile.classList.add('matching');
+            });
+
+            // 加分
+            const points = matches.length * 10;
+            score += points;
+            updateScore();
+
+            // 等待动画完成
+            await sleep(300);
+
+            // 移除匹配的格子
+            matches.forEach(({ row, col }) => {
+                board[row][col] = null;
+            });
+
+            // 让格子下落
+            dropTiles();
+            // 填充新的格子
+            fillEmptySpaces();
+            // 重新渲染
+            renderBoard();
+            await sleep(300);
+
+            // 检查是否还有新的匹配
+            const newMatches = findAllMatches();
+            if (newMatches.length > 0) {
+                processMatches(newMatches);
+            } else {
+                // 检查是否死局（没有可移动的）
+                if (!hasValidMoves()) {
+                    setTimeout(() => {
+                        alert(`游戏结束！你的得分是: ${score}`);
+                    }, 500);
+                }
+                isAnimating = false;
+            }
+        }
+
+        // ==========================================
+        // 格子下落
+        // ==========================================
+        function dropTiles() {
+            for (let col = 0; col < CONFIG.cols; col++) {
+                let writePos = CONFIG.rows - 1;
+                for (let row = CONFIG.rows - 1; row >= 0; row--) {
+                    if (board[row][col] !== null) {
+                        if (writePos !== row) {
+                            board[writePos][col] = board[row][col];
+                            board[row][col] = null;
+                        }
+                        writePos--;
+                    }
+                }
+            }
+        }
+
+        // ==========================================
+        // 填充空白位置
+        // ==========================================
+        function fillEmptySpaces() {
+            for (let row = 0; row < CONFIG.rows; row++) {
+                for (let col = 0; col < CONFIG.cols; col++) {
+                    if (board[row][col] === null) {
+                        let type;
+                        do {
+                            type = Math.floor(Math.random() * CONFIG.tileCount) + 1;
+                        } while (hasMatchAt(row, col, type));
+                        board[row][col] = type;
+                    }
+                }
+            }
+        }
+
+        // ==========================================
+        // 检查是否还有有效移动
+        // ==========================================
+        function hasValidMoves() {
+            // 检查所有相邻交换
+            for (let row = 0; row < CONFIG.rows; row++) {
+                for (let col = 0; col < CONFIG.cols; col++) {
+                    // 向右交换
+                    if (col < CONFIG.cols - 1) {
+                        swapTiles(row, col, row, col + 1);
+                        if (findAllMatches().length > 0) {
+                            swapTiles(row, col, row, col + 1); // 换回去
+                            return true;
+                        }
+                        swapTiles(row, col, row, col + 1); // 换回去
+                    }
+                    // 向下交换
+                    if (row < CONFIG.rows - 1) {
+                        swapTiles(row, col, row + 1, col);
+                        if (findAllMatches().length > 0) {
+                            swapTiles(row, col, row + 1, col); // 换回去
+                            return true;
+                        }
+                        swapTiles(row, col, row + 1, col); // 换回去
+                    }
+                }
+            }
+            return false;
+        }
+
+        // ==========================================
+        // 工具函数：等待
+        // ==========================================
+        function sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
+        // ==========================================
+        // 更新分数显示
+        // ==========================================
+        function updateScore() {
+            scoreDisplay.textContent = score;
+        }
+
+        // ==========================================
+        // 保存当前状态用于撤销
+        // ==========================================
+        function saveState() {
+            // 深拷贝棋盘
+            lastBoard = JSON.parse(JSON.stringify(board));
+            lastScore = score;
+        }
+
+        let lastScore = 0;
+
+        // ==========================================
+        // 撤销上一步
+        // ==========================================
+        function undo() {
+            if (isAnimating || !lastBoard) return;
+            board = JSON.parse(JSON.stringify(lastBoard));
+            score = lastScore;
+            updateScore();
+            renderBoard();
+        }
+
+        // ==========================================
+        // 绑定事件
+        // ==========================================
+        newGameBtn.addEventListener('click', initGame);
+        undoBtn.addEventListener('click', undo);
+
+        // ==========================================
+        // 开始游戏
+        // ==========================================
+        initGame();
+    </script>
+</body>
+</html>
